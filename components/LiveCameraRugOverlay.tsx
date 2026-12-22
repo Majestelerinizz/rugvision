@@ -107,6 +107,7 @@ export default function LiveCameraRugOverlay({
     imageUrl: rugImageUrl,
   });
   const [edgeBlend, setEdgeBlend] = useState<number>(0.62);
+  const edgeBlendRef = useRef<number>(0.62);
   const isDraggingRef = useRef(false);
 
   useEffect(() => {
@@ -309,7 +310,7 @@ export default function LiveCameraRugOverlay({
       setWebglActive(true);
       // Videodaki akış: önce perspektif ızgara, zemin algılanınca halı kilitlenir.
       controller.updateDimensions(selectedSize.widthCm, selectedSize.lengthCm);
-      controller.setFurnitureEdgeBlend(edgeBlend);
+      controller.setFurnitureEdgeBlend(edgeBlendRef.current);
       controller.setScale(1);
       controller.setRugVisible(false);
       controller.setGuideVisible(true);
@@ -685,6 +686,7 @@ export default function LiveCameraRugOverlay({
 
   const handleCycleEdgeBlend = () => {
     const next = edgeBlend >= 0.85 ? 0.0 : edgeBlend >= 0.55 ? 0.95 : 0.62;
+    edgeBlendRef.current = next;
     setEdgeBlend(next);
     sceneControllerRef.current?.setFurnitureEdgeBlend(next);
     setSnapshotFeedback(
