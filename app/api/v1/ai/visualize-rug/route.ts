@@ -115,65 +115,84 @@ export async function POST(request: NextRequest) {
     const rugImg = await loadRugImageBase64(rugImageUrl, request.nextUrl.origin);
     const prompt = buildRugPlacementPrompt(rugName, widthCm, lengthCm);
 
-    const model = process.env.GEMINI_IMAGE_MODEL || "gemini-2.5-flash-image";
-    const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(apiKey)}`;
+    const preferredModel = (process.env.GEMINI_IMAGE_MODEL || "gemini-nano-banana-3").trim();
+    const modelCandidates = Array.from(
+      new Set([preferredModel, "gemini-3.1-flash-image", "gemini-2.5-flash-image"])
+    );
 
-    const geminiRes = await fetch(endpoint, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      signal: AbortSignal.timeout(50_000),
-      body: JSON.stringify({
-        contents: [
-          {
-            role: "user",
-            parts: [
-              { text: prompt },
-              {
-                inlineData: {
-                  mimeType: roomImg.mimeType,
-                  data: roomImg.base64,
-                },
+    const requestBody = JSON.stringify({
+      contents: [
+        {
+          role: "user",
+          parts: [
+            { text: prompt },
+            {
+              inlineData: {
+                mimeType: roomImg.mimeType,
+                data: roomImg.base64,
               },
-              {
-                inlineData: {
-                  mimeType: rugImg.mimeType,
-                  data: rugImg.base64,
-                },
+            },
+            {
+              inlineData: {
+                mimeType: rugImg.mimeType,
+                data: rugImg.base64,
               },
-            ],
-          },
-        ],
-        generationConfig: {
-          responseModalities: ["IMAGE", "TEXT"],
+            },
+          ],
         },
-      }),
+      ],
+      generationConfig: {
+        responseModalities: ["IMAGE", "TEXT"],
+      },
     });
 
-    if (!geminiRes.ok) {
-      const errText = await geminiRes.text().catch(() => "");
-      console.error("[ai/visualize-rug] Gemini error:", geminiRes.status, errText.slice(0, 400));
+    let lastStatus = 0;
+    let lastErrorText = "";
+    let usedModel = preferredModel;
+    let imagePart: { inlineData?: { mimeType?: string; data?: string } } | undefined;
+
+    for (const candidate of modelCandidates) {
+      usedModel = candidate;
+      const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(candidate)}:generateContent?key=${encodeURIComponent(apiKey)}`;
+      const geminiRes = await fetch(endpoint, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        signal: AbortSignal.timeout(45_000),
+        body: requestBody,
+      });
+
+      if (!geminiRes.ok) {
+        lastStatus = geminiRes.status;
+        lastErrorText = await geminiRes.text().catch(() => "");
+        console.warn(`[ai/visualize-rug] ${candidate} failed (${geminiRes.status}):`, lastErrorText.slice(0, 200));
+        // 503/429/404 gibi durumlarda sonraki modele otomatik düş
+        if (geminiRes.status === 503 || geminiRes.status === 429 || geminiRes.status === 404) {
+          continue;
+        }
+        break;
+      }
+
+      const payload = (await geminiRes.json()) as {
+        candidates?: Array<{
+          content?: {
+            parts?: Array<{
+              inlineData?: { mimeType?: string; data?: string };
+            }>;
+          };
+        }>;
+      };
+      const parts = payload.candidates?.[0]?.content?.parts || [];
+      imagePart = parts.find((p) => p.inlineData?.data);
+      if (imagePart?.inlineData?.data) {
+        break;
+      }
+    }
+
+    if (!imagePart?.inlineData?.data) {
+      console.error("[ai/visualize-rug] All models failed:", lastStatus, lastErrorText.slice(0, 300));
       throw new HttpError(
         "INTERNAL",
         "AI gorsel olusturma servisi su an yanit vermiyor. Lutfen biraz sonra tekrar deneyin."
-      );
-    }
-
-    const payload = (await geminiRes.json()) as {
-      candidates?: Array<{
-        content?: {
-          parts?: Array<{
-            inlineData?: { mimeType?: string; data?: string };
-          }>;
-        };
-      }>;
-    };
-
-    const parts = payload.candidates?.[0]?.content?.parts || [];
-    const imagePart = parts.find((p) => p.inlineData?.data);
-    if (!imagePart?.inlineData?.data) {
-      throw new HttpError(
-        "INTERNAL",
-        "AI modelinden gorsel cikti alinamadi. Lutfen farkli bir oda fotografi deneyin."
       );
     }
 
@@ -181,7 +200,7 @@ export async function POST(request: NextRequest) {
     return apiOk({
       ok: true,
       provider: "gemini",
-      model,
+      model: usedModel,
       resultDataUrl: `data:${outMime};base64,${imagePart.inlineData.data}`,
       widthCm,
       lengthCm,
