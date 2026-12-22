@@ -15,7 +15,11 @@ import {
   type WebGLFloorSceneController,
 } from "@/lib/webgl-floor-scene";
 import { FloorOdometryTracker } from "@/lib/floor-odometry";
-import { detectFloorPlane, sampleBottomRegionStats } from "@/lib/ai-detection";
+import {
+  detectFloorPlane,
+  sampleBottomRegionStats,
+  sampleRoomAmbientLight,
+} from "@/lib/ai-detection";
 import {
   RUG_SIZE_PRESETS,
   formatRugSize,
@@ -23,35 +27,58 @@ import {
   type RugSize,
 } from "@/lib/rug-scale";
 
+export type LiveRugSwatch = {
+  id: string;
+  name: string;
+  sku: string;
+  price: string;
+  widthCm: number;
+  lengthCm: number;
+  imageUrl: string;
+};
+
+function formatTryPrice(raw?: string): string {
+  if (!raw) return "";
+  const num = Number(raw);
+  if (!Number.isFinite(num) || num <= 0) return raw;
+  return `₺${new Intl.NumberFormat("tr-TR", { maximumFractionDigits: 0 }).format(num)}`;
+}
+
 type Props = {
   open: boolean;
   onClose: () => void;
+  rugId?: string;
   rugImageUrl: string;
   rugName: string;
+  rugPrice?: string;
+  siblingRugs?: LiveRugSwatch[];
   widthCm: number;
   lengthCm: number;
   buttonColor?: string;
   /**
    * iPhone Quick Look benzeri mod:
    * - Halı zemin algılanana kadar gizli
-   * - Bir kez yerleştirilir, telefona yapışmaz / sürüklenmez
-   * - Minimal HUD
+   * - Perspektif ızgara ile oturur, dokunarak koltuk altına hizalanabilir
+   * - Videodaki minimal editoryal HUD
    */
   quickLookMode?: boolean;
 };
 
 /**
- * Three.js WebGL, Sensör Füzyonu, Odometri & 3D Gizmo Zemin AR Motoru (LiveCameraRugOverlay).
- * ARCore veya Scene Viewer gerektirmeden jiroskop, kamera, optik akış ve ölçü yönetimiyle çalışır.
+ * Three.js WebGL, Sensör Füzyonu, Perspektif Izgara & Oda Işığı Eşleştirme AR Motoru.
+ * Xiaomi / Redmi / POCO / HyperOS / Huawei / iPhone / Samsung tarayıcılarında ARCore gerekmeden çalışır.
  */
 export default function LiveCameraRugOverlay({
   open,
   onClose,
+  rugId = "",
   rugImageUrl,
   rugName,
+  rugPrice = "",
+  siblingRugs = [],
   widthCm,
   lengthCm,
-  buttonColor = "#111827",
+  buttonColor = "#D9603B",
   quickLookMode = true,
 }: Props) {
   const videoRef = useRef<HTMLVideoElement>(null);
@@ -66,6 +93,30 @@ export default function LiveCameraRugOverlay({
   const [ready, setReady] = useState(false);
   const [webglActive, setWebglActive] = useState(false);
   const [imageFailed, setImageFailed] = useState(false);
+
+  // Aktif halı (desen karşılaştırma çubuğuyla anında değişir)
+  const [activeRug, setActiveRug] = useState<{
+    id: string;
+    name: string;
+    price: string;
+    imageUrl: string;
+  }>({
+    id: rugId,
+    name: rugName,
+    price: rugPrice,
+    imageUrl: rugImageUrl,
+  });
+  const [edgeBlend, setEdgeBlend] = useState<number>(0.62);
+  const isDraggingRef = useRef(false);
+
+  useEffect(() => {
+    setActiveRug({
+      id: rugId,
+      name: rugName,
+      price: rugPrice,
+      imageUrl: rugImageUrl,
+    });
+  }, [rugId, rugName, rugPrice, rugImageUrl]);
 
   // Halı Ölçü ve Boyut Durumu
   const [selectedSize, setSelectedSize] = useState<RugSize>({
@@ -256,8 +307,9 @@ export default function LiveCameraRugOverlay({
       coachRef.current = "algila";
       setCoach("algila");
       setWebglActive(true);
-      // Quick Look modu: önce zemin, sonra halı — anında yerleştirme yok.
+      // Videodaki akış: önce perspektif ızgara, zemin algılanınca halı kilitlenir.
       controller.updateDimensions(selectedSize.widthCm, selectedSize.lengthCm);
+      controller.setFurnitureEdgeBlend(edgeBlend);
       controller.setScale(1);
       controller.setRugVisible(false);
       controller.setGuideVisible(true);
@@ -378,6 +430,33 @@ export default function LiveCameraRugOverlay({
             estimatePhoneVerticalFov(video.videoWidth, video.videoHeight)
           );
           fovAppliedRef.current = true;
+        }
+
+        // Oda ışığını gerçek zamanlı örnekle ve halıyı "kendi ışığında" zemine uyumla.
+        if (
+          video &&
+          video.readyState >= 2 &&
+          frameCounterRef.current % 18 === 0
+        ) {
+          try {
+            const sampleW = 64;
+            const sampleH = 48;
+            if (!floorSampleCanvasRef.current) {
+              floorSampleCanvasRef.current = document.createElement("canvas");
+            }
+            const sc = floorSampleCanvasRef.current;
+            sc.width = sampleW;
+            sc.height = sampleH;
+            const sctx = sc.getContext("2d", { willReadFrequently: true });
+            if (sctx) {
+              sctx.drawImage(video, 0, 0, sampleW, sampleH);
+              const px = sctx.getImageData(0, 0, sampleW, sampleH).data;
+              const amb = sampleRoomAmbientLight(px, sampleW, sampleH);
+              sceneControllerRef.current.updateAmbientLighting(amb.r, amb.g, amb.b);
+            }
+          } catch {
+            // ışık örnekleme best-effort
+          }
         }
 
         if (!floorAnchoredRef.current) {
@@ -547,6 +626,77 @@ export default function LiveCameraRugOverlay({
     }
   };
 
+  const handleSelectSwatch = (swatch: LiveRugSwatch) => {
+    const resolvedUrl =
+      swatch.imageUrl && /^https?:\/\//i.test(swatch.imageUrl)
+        ? swatch.imageUrl
+        : swatch.imageUrl && typeof window !== "undefined"
+          ? new URL(swatch.imageUrl, window.location.origin).toString()
+          : swatch.imageUrl;
+    setActiveRug({
+      id: swatch.id,
+      name: swatch.name,
+      price: swatch.price,
+      imageUrl: resolvedUrl,
+    });
+    setImageFailed(false);
+    if (sceneControllerRef.current) {
+      if (resolvedUrl) {
+        sceneControllerRef.current.updateRugTexture(resolvedUrl);
+      }
+      sceneControllerRef.current.updateDimensions(swatch.widthCm, swatch.lengthCm);
+      sceneControllerRef.current.setGizmoVisible(true);
+      if (gizmoTimeoutRef.current) clearTimeout(gizmoTimeoutRef.current);
+      gizmoTimeoutRef.current = setTimeout(() => {
+        sceneControllerRef.current?.setGizmoVisible(false);
+      }, 1200);
+    }
+    setSelectedSize({
+      label: formatRugSize(swatch.widthCm, swatch.lengthCm),
+      widthCm: swatch.widthCm,
+      lengthCm: swatch.lengthCm,
+    });
+  };
+
+  const handleFloorPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (!floorAnchored || !sceneControllerRef.current) return;
+    isDraggingRef.current = true;
+    sceneControllerRef.current.setRugPositionFromScreen(
+      e.clientX,
+      e.clientY,
+      window.innerWidth,
+      window.innerHeight
+    );
+  };
+
+  const handleFloorPointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (!isDraggingRef.current || !floorAnchored || !sceneControllerRef.current) return;
+    sceneControllerRef.current.setRugPositionFromScreen(
+      e.clientX,
+      e.clientY,
+      window.innerWidth,
+      window.innerHeight
+    );
+  };
+
+  const handleFloorPointerUp = () => {
+    isDraggingRef.current = false;
+  };
+
+  const handleCycleEdgeBlend = () => {
+    const next = edgeBlend >= 0.85 ? 0.0 : edgeBlend >= 0.55 ? 0.95 : 0.62;
+    setEdgeBlend(next);
+    sceneControllerRef.current?.setFurnitureEdgeBlend(next);
+    setSnapshotFeedback(
+      next === 0
+        ? "Koltuk altı gölge: Kapalı"
+        : next >= 0.9
+          ? "Koltuk altı gölge: Derin"
+          : "Koltuk altı gölge: Doğal"
+    );
+    setTimeout(() => setSnapshotFeedback(null), 1600);
+  };
+
   // 5. Fotoğraf Çekme & Paylaşma (Snapshot & Web Share API)
   const handleCaptureSnapshot = async () => {
     if (!videoRef.current || !canvasRef.current) return;
@@ -576,11 +726,15 @@ export default function LiveCameraRugOverlay({
 
       ctx.fillStyle = "#ffffff";
       ctx.font = "bold 15px sans-serif";
-      ctx.fillText("RugVision • Odamda Gör", 38, captureCanvas.height - 42);
+      ctx.fillText(`RugVision • ${activeRug.name}`, 38, captureCanvas.height - 42);
 
-      ctx.fillStyle = "#38bdf8";
-      ctx.font = "12px sans-serif";
-      ctx.fillText(`${selectedSize.widthCm}×${selectedSize.lengthCm} cm`, 38, captureCanvas.height - 28);
+      ctx.fillStyle = "#D9603B";
+      ctx.font = "bold 12px sans-serif";
+      ctx.fillText(
+        `${selectedSize.widthCm}×${selectedSize.lengthCm} cm${activeRug.price ? ` · ${formatTryPrice(activeRug.price)}` : ""}`,
+        38,
+        captureCanvas.height - 28
+      );
       ctx.restore();
 
       // 4. PNG Blob oluştur
@@ -589,12 +743,12 @@ export default function LiveCameraRugOverlay({
       );
       if (!blob) return;
 
-      const filename = `${rugName ? rugName.replace(/\s+/g, "-") : "Hali"}-Odamda.png`;
+      const filename = `${activeRug.name ? activeRug.name.replace(/\s+/g, "-") : "Hali"}-Odamda.png`;
       const file = new File([blob], filename, { type: "image/png" });
 
       if (navigator.canShare && navigator.canShare({ files: [file] })) {
         await navigator.share({
-          title: `${rugName} — Odamda Gör`,
+          title: `${activeRug.name} — Odamda Gör`,
           text: `Bu halı odamda nasıl durdu? (${selectedSize.widthCm}×${selectedSize.lengthCm} cm)`,
           files: [file],
         });
@@ -651,7 +805,19 @@ export default function LiveCameraRugOverlay({
         }`}
       />
 
-      {/* 3. CSS Fallback Katmanı — sürüklenmez, sabit görünüm */}
+      {/* 2.5 Dokunarak / Sürükleyerek Koltuk Altına Hizalama Katmanı */}
+      {floorAnchored && !error && (
+        <div
+          className="absolute inset-0 z-15 touch-none cursor-grab active:cursor-grabbing"
+          onPointerDown={handleFloorPointerDown}
+          onPointerMove={handleFloorPointerMove}
+          onPointerUp={handleFloorPointerUp}
+          onPointerCancel={handleFloorPointerUp}
+          aria-label="Halıyı koltuk altına hizalamak için dokun veya sürükle"
+        />
+      )}
+
+      {/* 3. CSS Fallback Katmanı — WebGL yoksa devreye girer */}
       {!webglActive && !error && floorAnchored && (
         <div
           className="absolute left-1/2 bottom-[18%] z-10 pointer-events-none will-change-transform"
@@ -671,11 +837,11 @@ export default function LiveCameraRugOverlay({
         >
           <div className="relative h-full w-full">
             <div className="absolute -inset-2 -bottom-4 bg-black/40 blur-md rounded-lg pointer-events-none" />
-            {rugImageUrl && !imageFailed ? (
+            {activeRug.imageUrl && !imageFailed ? (
               // eslint-disable-next-line @next/next/no-img-element
               <img
-                src={rugImageUrl}
-                alt={rugName}
+                src={activeRug.imageUrl}
+                alt={activeRug.name}
                 draggable={false}
                 onError={() => setImageFailed(true)}
                 className="relative h-full w-full object-fill rounded-sm shadow-2xl ring-1 ring-white/15"
@@ -709,19 +875,21 @@ export default function LiveCameraRugOverlay({
       )}
 
       {!floorAnchored && ready && !error && (
-        <div className="pointer-events-none absolute inset-x-6 top-[30%] z-40 text-center">
-          <div className="mx-auto max-w-xs rounded-2xl bg-black/75 px-5 py-4 text-white shadow-2xl backdrop-blur-md">
-            <p className="text-base font-bold">
-              {coach === "algila"
-                ? "Zemin bulundu — halı geliyor"
-                : coach === "eg"
-                  ? "Biraz daha yere bak"
-                  : "Yüzeyi tara — telefonu yere doğru tut"}
-            </p>
-            <p className="mt-1 text-xs leading-relaxed text-white/80">
-              {quickLookMode
-                ? `iPhone AR gibi: zemin algılanınca ${selectedSize.widthCm}×${selectedSize.lengthCm} cm halı otomatik oturur.`
-                : `Kamera yere bakınca halı ~2 m önde, ${selectedSize.widthCm}×${selectedSize.lengthCm} cm oturur.`}
+        <div className="pointer-events-none absolute inset-x-5 top-[28%] z-40 text-center">
+          <div className="mx-auto max-w-xs rounded-2xl bg-[#1c1916]/82 px-5 py-3.5 text-white shadow-2xl backdrop-blur-md border border-white/10">
+            <p className="text-sm font-semibold">
+              <span className="text-[#D9603B]">
+                {coach === "algila"
+                  ? "Izgara hazır"
+                  : coach === "eg"
+                    ? "Biraz daha yere bak"
+                    : "Zemini tara"}
+              </span>{" "}
+              <span className="text-white/95">
+                {coach === "algila"
+                  ? "— halı koltuk önüne kilitleniyor."
+                  : "— telefonu koltuk ayaklarının önüne tut."}
+              </span>
             </p>
           </div>
         </div>
@@ -729,75 +897,139 @@ export default function LiveCameraRugOverlay({
 
       {/* Fotoğraf Bildirim Rozeti (Toast) */}
       {snapshotFeedback && (
-        <div className="absolute top-16 left-1/2 -translate-x-1/2 z-50 rounded-full bg-emerald-500/95 text-black px-4 py-1.5 text-xs font-bold shadow-2xl animate-bounce">
+        <div className="absolute top-44 left-1/2 -translate-x-1/2 z-50 rounded-full bg-[#1c1916]/92 text-white border border-white/15 px-4 py-1.5 text-xs font-semibold shadow-2xl">
           {snapshotFeedback}
         </div>
       )}
 
-      {/* Üst Bilgi & HUD Çubuğu */}
-      <div className="absolute inset-x-0 top-0 z-30 flex items-center justify-between p-4 bg-gradient-to-b from-black/75 to-transparent pointer-events-auto">
-        <div className="flex flex-col gap-1.5">
-          <div className="flex items-center gap-2 flex-wrap">
-            {/* Sensör Rozeti */}
-            {sensorActive && !manualTiltMode ? (
-              <div className="inline-flex items-center gap-1.5 rounded-full bg-black/60 backdrop-blur-md px-3 py-1 border border-emerald-500/30 text-[11px] font-medium text-emerald-300">
-                <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse" />
-                <span>{floorAnchored ? "Yerde, gerçek ölçüde" : "Ayarla"}</span>
-              </div>
-            ) : needsIosPermission ? (
-              <button
-                type="button"
-                onClick={handleEnableSensor}
-                className="inline-flex items-center gap-1.5 rounded-full bg-amber-500/90 text-black font-semibold px-3 py-1 text-xs shadow-lg active:scale-95 transition-transform"
-              >
-                🧭 Sensörü Etkinleştir
-              </button>
-            ) : (
-              <div className="inline-flex items-center gap-1.5 rounded-full bg-black/50 backdrop-blur-md px-3 py-1 text-[11px] text-zinc-300">
-                <span>Eğim: {Math.round(pitch)}°</span>
-              </div>
-            )}
-
-            {sensorActive && !manualTiltMode ? null : (
-            <button
-              type="button"
-              onClick={() => {
-                setOdometryEnabled((prev) => !prev);
-                if (!odometryEnabled) {
-                  odometryTrackerRef.current?.reset();
-                }
-              }}
-              className={`inline-flex items-center gap-1.5 rounded-full backdrop-blur-md px-2.5 py-1 text-[11px] font-medium border transition-colors active:scale-95 ${
-                odometryEnabled && trackedPoints > 0
-                  ? "bg-blue-950/60 border-blue-400/40 text-blue-300"
-                  : "bg-black/50 border-white/10 text-zinc-400"
-              }`}
+      {/* Üst Bilgi & Video Stili HUD Çubuğu */}
+      <div className="absolute inset-x-0 top-0 z-30 flex flex-col gap-2.5 p-4 pt-5 pointer-events-none">
+        {/* 1) Üst koyu hap çubuk: ● CANLI KAMERA AR   |   200 × 290 cm */}
+        <div className="flex items-center gap-2 pointer-events-auto">
+          <div className="flex-1 flex items-center justify-between rounded-full bg-[#1c1916]/88 backdrop-blur-md px-4 py-2 border border-white/10 shadow-xl">
+            <div className="inline-flex items-center gap-2">
+              <span
+                className="w-2.5 h-2.5 rounded-full animate-pulse"
+                style={{ backgroundColor: buttonColor || "#D9603B" }}
+              />
+              <span className="text-[11px] font-bold tracking-wider uppercase text-white">
+                CANLI KAMERA AR
+              </span>
+            </div>
+            <span
+              className="text-xs font-bold tabular-nums"
+              style={{ color: buttonColor || "#D9603B" }}
             >
-              <span className={`w-1.5 h-1.5 rounded-full ${odometryEnabled && trackedPoints > 0 ? "bg-blue-400 animate-pulse" : "bg-zinc-500"}`} />
-              <span>{odometryEnabled ? `Zemin Kilitli (${trackedPoints || "—"} Nokta)` : "Zemin Serbest"}</span>
-            </button>
-            )}
+              {selectedSize.widthCm} × {selectedSize.lengthCm} cm
+            </span>
           </div>
 
-          <p className="text-[11px] text-white/80 drop-shadow">
-            {floorAnchored
-              ? `Yerde sabit · ${selectedSize.widthCm}×${selectedSize.lengthCm} cm — telefonu gezdirerek bak`
-              : coach === "algila"
-                ? "Zemin otomatik algılanıyor…"
-                : coach === "eg"
-                  ? "Zemin bulundu — yerleştiriliyor"
-                  : "Telefonu yere doğru tut"}
-          </p>
+          <button
+            type="button"
+            onClick={onClose}
+            className="rounded-full bg-[#1c1916]/88 backdrop-blur-md px-3.5 py-2 text-xs font-semibold text-white border border-white/15 active:scale-95 transition-transform shadow-xl"
+          >
+            Kapat
+          </button>
         </div>
 
-        <button
-          type="button"
-          onClick={onClose}
-          className="rounded-full bg-black/60 backdrop-blur-md px-4 py-2 text-xs font-semibold text-white border border-white/20 active:bg-white/20 transition-colors"
-        >
-          Kapat
-        </button>
+        {/* 2) Halı kilitlenince görünen beyaz yüzen ürün kartı (video 0:15 stili) */}
+        {floorAnchored && (
+          <div className="rounded-2xl bg-[#faf7f2]/96 backdrop-blur-md px-4 py-3 shadow-2xl border border-black/5 flex items-center justify-between gap-3 pointer-events-auto">
+            <div className="min-w-0">
+              <p className="text-sm font-bold text-[#1c1916] truncate">
+                {activeRug.name}
+              </p>
+              <p className="text-xs font-medium text-[#3d6b4f] flex items-center gap-1 mt-0.5">
+                <span>✓</span>
+                <span>Zemine kilitlendi</span>
+              </p>
+            </div>
+            {activeRug.price && (
+              <p
+                className="text-base font-extrabold tabular-nums flex-shrink-0"
+                style={{ color: buttonColor || "#D9603B" }}
+              >
+                {formatTryPrice(activeRug.price)}
+              </p>
+            )}
+          </div>
+        )}
+
+        {/* 3) Hızlı ebat seçici haplar (video 0:19–0:23 stili) */}
+        {floorAnchored && (
+          <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5 scrollbar-none pointer-events-auto">
+            {availableSizes.slice(0, 4).map((size) => {
+              const active = isSameRugSize(size, selectedSize);
+              return (
+                <button
+                  key={`top-${size.widthCm}x${size.lengthCm}`}
+                  type="button"
+                  onClick={() => handleSelectSize(size)}
+                  className={`flex-1 min-w-[92px] px-3 py-2 rounded-xl text-xs font-bold whitespace-nowrap transition-all border shadow-md ${
+                    active
+                      ? "text-white border-white/30 scale-[1.02]"
+                      : "bg-[#1c1916]/84 text-white/90 border-white/10 hover:bg-[#1c1916]"
+                  }`}
+                  style={
+                    active
+                      ? { backgroundColor: buttonColor || "#D9603B" }
+                      : undefined
+                  }
+                >
+                  {size.widthCm} × {size.lengthCm}
+                </button>
+              );
+            })}
+          </div>
+        )}
+
+        {/* iOS sensör izni */}
+        {needsIosPermission && !sensorActive && !manualTiltMode && (
+          <button
+            type="button"
+            onClick={handleEnableSensor}
+            className="self-start pointer-events-auto inline-flex items-center gap-1.5 rounded-full bg-amber-500/95 text-black font-semibold px-3.5 py-1.5 text-xs shadow-lg active:scale-95 transition-transform"
+          >
+            🧭 Sensörü Etkinleştir
+          </button>
+        )}
       </div>
+
+      {/* Canlı Desen Karşılaştırma Çubuğu (video 0:18–0:23 stili) */}
+      {floorAnchored && siblingRugs.length > 1 && (
+        <div className="absolute inset-x-0 bottom-24 z-30 flex justify-center px-4 pointer-events-none">
+          <div className="pointer-events-auto inline-flex items-center gap-2.5 rounded-full bg-[#1c1916]/82 backdrop-blur-md px-3.5 py-2 border border-white/15 shadow-2xl overflow-x-auto max-w-full scrollbar-none">
+            {siblingRugs.slice(0, 6).map((swatch) => {
+              const active = swatch.id === activeRug.id;
+              return (
+                <button
+                  key={swatch.id}
+                  type="button"
+                  onClick={() => handleSelectSwatch(swatch)}
+                  title={`${swatch.name} (${swatch.widthCm}×${swatch.lengthCm} cm)`}
+                  className={`relative w-11 h-11 rounded-full overflow-hidden flex-shrink-0 transition-transform active:scale-95 ${
+                    active ? "scale-110 ring-2 ring-[#D9603B] ring-offset-2 ring-offset-[#1c1916]" : "opacity-85 hover:opacity-100 ring-1 ring-white/25"
+                  }`}
+                >
+                  {swatch.imageUrl ? (
+                    // eslint-disable-next-line @next/next/no-img-element
+                    <img
+                      src={swatch.imageUrl}
+                      alt={swatch.name}
+                      className="w-full h-full object-cover"
+                    />
+                  ) : (
+                    <span className="flex w-full h-full items-center justify-center bg-[#8a5a2b] text-[10px] font-bold text-white">
+                      {swatch.sku.slice(-3)}
+                    </span>
+                  )}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      )}
 
       {/* Ölçü Seçici Açılır Çubuğu */}
       {showSizePicker && (
@@ -855,21 +1087,31 @@ export default function LiveCameraRugOverlay({
       )}
 
       {/* Alt Hızlı Kontrol Düğmeleri */}
-      <div className="absolute inset-x-0 bottom-0 z-30 flex items-center justify-between gap-1.5 p-3 pb-6 bg-gradient-to-t from-black/90 via-black/50 to-transparent pointer-events-auto">
+      <div className="absolute inset-x-0 bottom-0 z-30 flex items-center justify-between gap-1.5 p-3 pb-6 bg-gradient-to-t from-[#1c1916]/95 via-[#1c1916]/55 to-transparent pointer-events-auto">
         {/* Ölçü Seçici Düğmesi */}
         <button
           type="button"
           onClick={() => setShowSizePicker((prev) => !prev)}
-          className="flex items-center gap-1.5 rounded-full bg-black/65 backdrop-blur-md border border-white/25 px-3 py-2 text-xs font-semibold text-white active:scale-95 transition-transform"
+          className="flex items-center gap-1 rounded-full bg-[#1c1916]/85 backdrop-blur-md border border-white/20 px-2.5 py-2 text-[11px] font-semibold text-white active:scale-95 transition-transform"
         >
           <span>📐 {selectedSize.widthCm}×{selectedSize.lengthCm}</span>
+        </button>
+
+        {/* Koltuk Altı Gölge (AO) */}
+        <button
+          type="button"
+          onClick={handleCycleEdgeBlend}
+          className="flex items-center gap-1 rounded-full bg-[#1c1916]/85 backdrop-blur-md border border-white/20 px-2.5 py-2 text-[11px] font-semibold text-white active:scale-95 transition-transform"
+          title="Koltuk altı temas gölgesi"
+        >
+          <span>Gölge</span>
         </button>
 
         {/* 45° Çevir Düğmesi */}
         <button
           type="button"
           onClick={() => setUserRotation((r) => (r + 45) % 360)}
-          className="flex items-center gap-1 rounded-full bg-black/60 backdrop-blur-md border border-white/20 px-3 py-2 text-xs font-semibold text-white active:scale-95 transition-transform"
+          className="flex items-center gap-1 rounded-full bg-[#1c1916]/85 backdrop-blur-md border border-white/20 px-2.5 py-2 text-[11px] font-semibold text-white active:scale-95 transition-transform"
         >
           🔄 45°
         </button>
@@ -878,12 +1120,13 @@ export default function LiveCameraRugOverlay({
         <button
           type="button"
           onClick={handleCaptureSnapshot}
-          className="flex items-center gap-1.5 rounded-full bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-xs px-3.5 py-2 shadow-lg active:scale-95 transition-transform"
+          className="flex items-center gap-1 rounded-full text-white font-bold text-[11px] px-3 py-2 shadow-lg active:scale-95 transition-transform"
+          style={{ backgroundColor: buttonColor || "#D9603B" }}
         >
           <span>📸 Paylaş</span>
         </button>
 
-        {/* Yeniden algıla — elle kaydırma yok, sadece otomatik mesafe */}
+        {/* Yeniden algıla */}
         <button
           type="button"
           onClick={() => {
@@ -893,9 +1136,9 @@ export default function LiveCameraRugOverlay({
             setScale(1);
             anchorRugToFloor();
           }}
-          className="rounded-full bg-white text-black px-3 py-2 text-xs font-bold active:scale-95 transition-transform"
+          className="rounded-full bg-[#faf7f2] text-[#1c1916] px-2.5 py-2 text-[11px] font-bold active:scale-95 transition-transform"
         >
-          Yeniden yerleştir
+          Hizala
         </button>
       </div>
     </div>

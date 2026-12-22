@@ -106,3 +106,41 @@ export function sampleBottomRegionStats(
   const variance = sumSq / n - mean * mean;
   return { luma: mean, variance: Math.max(0, variance) };
 }
+
+/**
+ * Kamera karesinden oda isiginin ortalama RGB renk sicakligini ve parlakligini ornekler.
+ * Halinin "kendi isiginda" zemine oturmasi icin Three.js isiklarini besler.
+ */
+export function sampleRoomAmbientLight(
+  pixels: Uint8ClampedArray,
+  width: number,
+  height: number
+): { r: number; g: number; b: number; luma: number } {
+  if (!pixels.length || width <= 0 || height <= 0) {
+    return { r: 235, g: 226, b: 214, luma: 226 };
+  }
+  let rSum = 0;
+  let gSum = 0;
+  let bSum = 0;
+  let n = 0;
+  const yStart = Math.floor(height * 0.2);
+  const yEnd = Math.floor(height * 0.92);
+  const step = Math.max(1, Math.floor((width * (yEnd - yStart)) / 900));
+
+  for (let y = yStart; y < yEnd; y++) {
+    for (let x = 0; x < width; x++) {
+      if (((y * width + x) % step) !== 0) continue;
+      const i = (y * width + x) * 4;
+      rSum += pixels[i];
+      gSum += pixels[i + 1];
+      bSum += pixels[i + 2];
+      n++;
+    }
+  }
+  if (!n) return { r: 235, g: 226, b: 214, luma: 226 };
+  const r = Math.round(rSum / n);
+  const g = Math.round(gSum / n);
+  const b = Math.round(bSum / n);
+  const luma = Number((0.299 * r + 0.587 * g + 0.114 * b).toFixed(1));
+  return { r, g, b, luma };
+}

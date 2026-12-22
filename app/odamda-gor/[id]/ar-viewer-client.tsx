@@ -12,7 +12,9 @@ import RugARViewer from "@/components/RugARViewer";
 import ARConfirmationModal from "@/components/ARConfirmationModal";
 import PhotoRugPlacer from "@/components/PhotoRugPlacer";
 import RugSizePicker from "@/components/RugSizePicker";
-import LiveCameraRugOverlay from "@/components/LiveCameraRugOverlay";
+import LiveCameraRugOverlay, {
+  type LiveRugSwatch,
+} from "@/components/LiveCameraRugOverlay";
 import { modelViewerScale, type RugSize } from "@/lib/rug-scale";
 
 type Props = {
@@ -22,6 +24,8 @@ type Props = {
   /** Halının ürün/kapak görseli — Fotoğrafta Gör için */
   coverImage?: string;
   name: string;
+  price?: string;
+  siblingRugs?: LiveRugSwatch[];
   merchantId: string;
   merchantName: string;
   rugId: string;
@@ -104,6 +108,8 @@ export default function ArViewerClient({
   posterUrl = "",
   coverImage = "",
   name,
+  price = "",
+  siblingRugs = [],
   merchantId,
   merchantName,
   rugId,
@@ -244,17 +250,17 @@ export default function ArViewerClient({
 
   const isEmbedMode = embed || mobile;
 
-  /* ─── Sekme çubuğu (AR Gör + Fotoğrafta Gör) ──────────────── */
+  /* ─── Sekme çubuğu (3D / AR Gör + Fotoğrafta Gör) — video editoryal stil ─── */
   const tabBar = (
-    <div className="flex rounded-xl overflow-hidden border border-zinc-200 dark:border-zinc-700 bg-zinc-100 dark:bg-zinc-800 p-1 mb-4 gap-1">
+    <div className="flex rounded-2xl overflow-hidden border border-[#e7dfd3] dark:border-zinc-700 bg-[#efe9df] dark:bg-zinc-800 p-1 mb-4 gap-1">
       <button
         id="tab-ar-gor"
         onClick={() => setActiveTab("ar")}
         className={[
-          "flex-1 flex items-center justify-center gap-1.5 rounded-lg py-2 px-3 text-xs font-semibold transition-all",
+          "flex-1 flex items-center justify-center gap-1.5 rounded-xl py-2.5 px-3 text-xs font-semibold transition-all",
           activeTab === "ar"
-            ? "bg-white dark:bg-zinc-900 shadow-sm text-zinc-900 dark:text-zinc-50"
-            : "text-zinc-500 dark:text-zinc-400 hover:text-zinc-700 dark:hover:text-zinc-200",
+            ? "bg-white dark:bg-zinc-900 shadow-sm text-[#1c1916] dark:text-zinc-50"
+            : "text-[#6b6258] dark:text-zinc-400 hover:text-[#1c1916] dark:hover:text-zinc-200",
         ].join(" ")}
         aria-selected={activeTab === "ar"}
         role="tab"
@@ -270,10 +276,10 @@ export default function ArViewerClient({
         id="tab-fotografta-gor"
         onClick={() => setActiveTab("photo")}
         className={[
-          "flex-1 flex items-center justify-center gap-1.5 rounded-lg py-2 px-3 text-xs font-semibold transition-all",
+          "flex-1 flex items-center justify-center gap-1.5 rounded-xl py-2.5 px-3 text-xs font-semibold transition-all",
           activeTab === "photo"
-            ? "bg-white dark:bg-zinc-900 shadow-sm text-zinc-900 dark:text-zinc-50"
-            : "text-zinc-500 dark:text-zinc-400 hover:text-zinc-700 dark:hover:text-zinc-200",
+            ? "bg-white dark:bg-zinc-900 shadow-sm text-[#1c1916] dark:text-zinc-50"
+            : "text-[#6b6258] dark:text-zinc-400 hover:text-[#1c1916] dark:hover:text-zinc-200",
         ].join(" ")}
         aria-selected={activeTab === "photo"}
         role="tab"
@@ -282,7 +288,7 @@ export default function ArViewerClient({
           <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2}
             d="M4 16l4.586-4.586a2 2 0 012.828 0L16 16m-2-2l1.586-1.586a2 2 0 012.828 0L20 14M6 20h12a2 2 0 002-2V6a2 2 0 00-2-2H6a2 2 0 00-2 2v12a2 2 0 002 2z" />
         </svg>
-        📷 Fotoğrafta Gör
+        Fotoğrafta Gör
       </button>
     </div>
   );
@@ -368,35 +374,34 @@ export default function ArViewerClient({
         )}
 
         {activeTab === "ar" && hasARModel && showArButton && (
-          <div className="p-4 bg-white dark:bg-zinc-950 border-t border-zinc-200 dark:border-zinc-800 flex flex-col gap-2.5">
-            {/* Haziran 2026: önce zemin tara → sonra Quick Look / Scene Viewer */}
+          <div className="p-4 bg-[#faf7f2] dark:bg-zinc-950 border-t border-[#e7dfd3] dark:border-zinc-800 flex flex-col gap-2.5">
+            {/* Videodaki tek dokunuşlu Canlı Kamera AR CTA */}
             <button
               id="btn-odamda-gor-mobile"
               type="button"
               disabled={floorScanning}
               onClick={() => setIsModalOpen(true)}
-              className="w-full py-4 px-6 text-sm font-semibold text-white shadow-lg flex items-center justify-center transition-all hover:brightness-110 active:scale-[0.98] disabled:opacity-70"
-              style={{ backgroundColor: buttonColor, borderRadius: `${borderRadius}px` }}
+              className="w-full py-4 px-6 text-sm font-bold text-white shadow-lg shadow-[#d9603b]/25 flex items-center justify-center gap-2 transition-all hover:brightness-110 active:scale-[0.98] disabled:opacity-70"
+              style={{
+                backgroundColor:
+                  buttonColor && buttonColor !== "#111827" ? buttonColor : "#D9603B",
+                borderRadius: `${Math.min(borderRadius, 18)}px`,
+              }}
             >
-              <svg className="w-5 h-5 mr-2 flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M3 9a2 2 0 012-2h.93a2 2 0 001.664-.89l.812-1.22A2 2 0 0110.07 4h3.86a2 2 0 011.664.89l.812 1.22A2 2 0 0018.07 7H19a2 2 0 012 2v9a2 2 0 01-2 2H5a2 2 0 01-2-2V9z" />
-                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M15 13a3 3 0 11-6 0 3 3 0 016 0z" />
-              </svg>
-              {floorScanning ? "Zemin taranıyor…" : buttonText}
+              <span>{floorScanning ? "Zemin taranıyor…" : "Canlı Kamera AR →"}</span>
             </button>
 
-            <p className="text-center text-[11px] text-zinc-500">
-              Önce zemin taranır; iPhone/Samsung’da sistem AR, diğer telefonlarda
-              aynı iPhone hissiyle Universal AR açılır.
+            <p className="text-center text-[11px] text-[#6b6258] dark:text-zinc-400">
+              {buttonText} · iPhone, Samsung ve Xiaomi’de tarayıcı içi zemin kilitleme.
             </p>
           </div>
         )}
 
         {floorScanning && (
-          <div className="fixed inset-0 z-[11000] flex flex-col items-center justify-center bg-black/70 text-white gap-3">
-            <div className="w-10 h-10 border-4 border-white border-t-transparent rounded-full animate-spin" />
+          <div className="fixed inset-0 z-[11000] flex flex-col items-center justify-center bg-[#1c1916]/80 backdrop-blur-sm text-white gap-3">
+            <div className="w-10 h-10 border-4 border-[#D9603B] border-t-transparent rounded-full animate-spin" />
             <p className="text-sm font-semibold">Zemin algılanıyor…</p>
-            <p className="text-xs text-white/70">Halı henüz gelmedi — tarama bitince yerleşecek</p>
+            <p className="text-xs text-white/75">Izgara hazırlandığında halı zemine kilitlenecek</p>
           </div>
         )}
 
@@ -408,11 +413,16 @@ export default function ArViewerClient({
         <LiveCameraRugOverlay
           open={liveCameraOpen}
           onClose={() => setLiveCameraOpen(false)}
+          rugId={rugId}
           rugImageUrl={rugTextureUrl}
           rugName={name}
+          rugPrice={price}
+          siblingRugs={siblingRugs}
           widthCm={selectedSize.widthCm}
           lengthCm={selectedSize.lengthCm}
-          buttonColor={buttonColor}
+          buttonColor={
+            buttonColor && buttonColor !== "#111827" ? buttonColor : "#D9603B"
+          }
           quickLookMode
         />
       </div>
@@ -496,7 +506,7 @@ export default function ArViewerClient({
           </div>
         )}
 
-        {/* Haziran 2026: önce zemin tara → sonra native AR */}
+        {/* Videodaki tek dokunuşlu Canlı Kamera AR CTA */}
         {activeTab === "ar" && hasARModel && showArButton && (
           <div className="space-y-2.5 pt-4 border-t border-zinc-100 dark:border-zinc-800">
             <button
@@ -504,19 +514,19 @@ export default function ArViewerClient({
               type="button"
               disabled={floorScanning}
               onClick={() => setIsModalOpen(true)}
-              className="w-full py-4 px-6 text-sm font-semibold text-white shadow-lg flex items-center justify-center transition-all hover:brightness-110 active:scale-[0.98] disabled:opacity-70"
-              style={{ backgroundColor: buttonColor, borderRadius: `${borderRadius}px` }}
+              className="w-full py-4 px-6 text-sm font-bold text-white shadow-lg shadow-[#d9603b]/25 flex items-center justify-center gap-2 transition-all hover:brightness-110 active:scale-[0.98] disabled:opacity-70"
+              style={{
+                backgroundColor:
+                  buttonColor && buttonColor !== "#111827" ? buttonColor : "#D9603B",
+                borderRadius: `${Math.min(borderRadius, 18)}px`,
+              }}
             >
-              <svg className="w-5 h-5 mr-2 flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M3 9a2 2 0 012-2h.93a2 2 0 001.664-.89l.812-1.22A2 2 0 0110.07 4h3.86a2 2 0 011.664.89l.812 1.22A2 2 0 0018.07 7H19a2 2 0 012 2v9a2 2 0 01-2 2H5a2 2 0 01-2-2V9z" />
-                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M15 13a3 3 0 11-6 0 3 3 0 016 0z" />
-              </svg>
-              {floorScanning ? "Zemin taranıyor…" : buttonText}
+              <span>{floorScanning ? "Zemin taranıyor…" : "Canlı Kamera AR →"}</span>
             </button>
 
-            <p className="text-[11px] text-zinc-500 leading-tight">
-              Önce zemin taranır; iPhone/Samsung’da sistem AR, diğerlerinde
-              Universal AR (iPhone hissi).
+            <p className="text-[11px] text-[#6b6258] dark:text-zinc-400 leading-tight">
+              {buttonText} · iPhone, Samsung ve Xiaomi’de önce perspektif zemin ızgarası
+              açılır, sonra halı gerçek ölçü ve ışıkla zemine kilitlenir.
             </p>
           </div>
         )}
@@ -529,10 +539,10 @@ export default function ArViewerClient({
         )}
 
         {floorScanning && (
-          <div className="fixed inset-0 z-[11000] flex flex-col items-center justify-center bg-black/70 text-white gap-3">
-            <div className="w-10 h-10 border-4 border-white border-t-transparent rounded-full animate-spin" />
+          <div className="fixed inset-0 z-[11000] flex flex-col items-center justify-center bg-[#1c1916]/80 backdrop-blur-sm text-white gap-3">
+            <div className="w-10 h-10 border-4 border-[#D9603B] border-t-transparent rounded-full animate-spin" />
             <p className="text-sm font-semibold">Zemin algılanıyor…</p>
-            <p className="text-xs text-white/70">Halı henüz gelmedi — tarama bitince yerleşecek</p>
+            <p className="text-xs text-white/75">Izgara hazırlandığında halı zemine kilitlenecek</p>
           </div>
         )}
 
@@ -544,11 +554,16 @@ export default function ArViewerClient({
         <LiveCameraRugOverlay
           open={liveCameraOpen}
           onClose={() => setLiveCameraOpen(false)}
+          rugId={rugId}
           rugImageUrl={rugTextureUrl}
           rugName={name}
+          rugPrice={price}
+          siblingRugs={siblingRugs}
           widthCm={selectedSize.widthCm}
           lengthCm={selectedSize.lengthCm}
-          buttonColor={buttonColor}
+          buttonColor={
+            buttonColor && buttonColor !== "#111827" ? buttonColor : "#D9603B"
+          }
           quickLookMode
         />
       </aside>

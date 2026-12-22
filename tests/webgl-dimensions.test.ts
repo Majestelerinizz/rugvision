@@ -2,9 +2,13 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {
   calculateDimensionScaleRatio,
+  computeAmbientLightFromRgb,
+  createFloorGridVertices,
   createGizmoCornerVertices,
   calculateRugMeshDimensions,
+  getFloorGridCornerPositions,
 } from "../lib/webgl-floor-scene";
+import { sampleRoomAmbientLight } from "../lib/ai-detection";
 
 test("calculateDimensionScaleRatio: iki ölçü arasındaki oransal değişimi doğru hesaplar", () => {
   // 160x230 -> 80x150
@@ -46,4 +50,45 @@ test("calculateRugMeshDimensions: geçerli metre ebatları döner", () => {
   const dim = calculateRugMeshDimensions(200, 300);
   assert.equal(dim.widthM, 2.0);
   assert.equal(dim.lengthM, 3.0);
+});
+
+test("createFloorGridVertices: dış çerçeve ve iç 3x3 ızgara vertex'leri üretir", () => {
+  const grid = createFloorGridVertices(2.0, 2.9, 3);
+  // Kapalı 4 kenar = 5 nokta * 3 = 15 float
+  assert.equal(grid.outer.length, 15);
+  // 2 dikey + 2 yatay iç çizgi = 4 segment * 2 nokta * 3 = 24 float
+  assert.equal(grid.inner.length, 24);
+});
+
+test("getFloorGridCornerPositions: 4 köşe turuncu çapa noktasını doğru konumlandırır", () => {
+  const corners = getFloorGridCornerPositions(2.0, 2.9, 0.006);
+  assert.equal(corners.length, 4);
+  assert.deepEqual(corners[0], { x: -1, y: 0.006, z: -1.45 });
+  assert.deepEqual(corners[2], { x: 1, y: 0.006, z: 1.45 });
+});
+
+test("computeAmbientLightFromRgb: karanlık ve aydınlık odalar için dengeli ışık üretir", () => {
+  const dark = computeAmbientLightFromRgb(30, 28, 25);
+  const bright = computeAmbientLightFromRgb(235, 224, 210);
+  assert.ok(dark.ambientIntensity < bright.ambientIntensity);
+  assert.ok(dark.sunIntensity < bright.sunIntensity);
+  assert.ok(bright.ambientIntensity <= 1.05);
+  assert.ok(dark.ambientIntensity >= 0.58);
+});
+
+test("sampleRoomAmbientLight: RGB dizisinden ortalama oda ışığını çıkarır", () => {
+  const w = 10;
+  const h = 10;
+  const pixels = new Uint8ClampedArray(w * h * 4);
+  for (let i = 0; i < w * h * 4; i += 4) {
+    pixels[i] = 220;
+    pixels[i + 1] = 200;
+    pixels[i + 2] = 180;
+    pixels[i + 3] = 255;
+  }
+  const amb = sampleRoomAmbientLight(pixels, w, h);
+  assert.equal(amb.r, 220);
+  assert.equal(amb.g, 200);
+  assert.equal(amb.b, 180);
+  assert.ok(amb.luma > 195 && amb.luma < 210);
 });

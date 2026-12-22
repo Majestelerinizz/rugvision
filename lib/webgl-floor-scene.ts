@@ -30,6 +30,12 @@ export interface WebGLFloorSceneController {
   setRugPositionFromScreen: (clientX: number, clientY: number, screenW: number, screenH: number) => boolean;
   applyDisplacement: (dxM: number, dzM: number) => void;
   updateDimensions: (widthCm: number, lengthCm: number) => void;
+  /** Canlı kamera AR içinde halı desenini anında değiştirir. */
+  updateRugTexture: (rugImageUrl: string) => void;
+  /** Oda ışığından alınan RGB renk ve parlaklığı Three.js ışıklarına uygular. */
+  updateAmbientLighting: (r: number, g: number, b: number) => void;
+  /** Koltuk/mobilya ayaklarının altında kalan arka kenar temas gölgesini ayarlar (0..1). */
+  setFurnitureEdgeBlend: (strength: number) => void;
   setGizmoVisible: (visible: boolean) => void;
   setScale: (scale: number) => void;
   setUserRotation: (deg: number) => void;
@@ -91,6 +97,85 @@ export function createGizmoCornerVertices(
   ];
 
   return new Float32Array(vertices);
+}
+
+/**
+ * Videodaki perspektif zemin ızgarası için 4 köşe koordinatını döndürür (turuncu çapa noktaları).
+ */
+export function getFloorGridCornerPositions(
+  widthM: number,
+  lengthM: number,
+  y = 0.006
+): Array<{ x: number; y: number; z: number }> {
+  const hw = (widthM > 0 ? widthM : 1.6) / 2;
+  const hl = (lengthM > 0 ? lengthM : 2.3) / 2;
+  return [
+    { x: -hw, y, z: -hl },
+    { x: hw, y, z: -hl },
+    { x: hw, y, z: hl },
+    { x: -hw, y, z: hl },
+  ];
+}
+
+/**
+ * Videodaki 3D perspektif zemin yerleşim ızgarası için dış çerçeve ve iç çizgi vertex'lerini üretir.
+ */
+export function createFloorGridVertices(
+  widthM: number,
+  lengthM: number,
+  divisions = 3,
+  y = 0.005
+): { outer: Float32Array; inner: Float32Array } {
+  const hw = (widthM > 0 ? widthM : 1.6) / 2;
+  const hl = (lengthM > 0 ? lengthM : 2.3) / 2;
+  const d = Math.max(2, Math.floor(divisions));
+
+  // Dış kesikli çerçeve için kapalı çokgen
+  const outer = new Float32Array([
+    -hw, y, -hl,
+    hw, y, -hl,
+    hw, y, hl,
+    -hw, y, hl,
+    -hw, y, -hl,
+  ]);
+
+  // İç ızgara çizgileri (segment çiftleri)
+  const innerList: number[] = [];
+  for (let i = 1; i < d; i++) {
+    const t = i / d;
+    const x = -hw + t * widthM;
+    const z = -hl + t * lengthM;
+    innerList.push(x, y, -hl, x, y, hl);
+    innerList.push(-hw, y, z, hw, y, z);
+  }
+
+  return { outer, inner: new Float32Array(innerList) };
+}
+
+/**
+ * Canlı kameradan örneklenen oda RGB değerini Three.js ortam ve güneş ışığına dönüştürür.
+ * Aşırı karanlık veya aşırı parlak ortamlarda halının doğal görünmesini korur.
+ */
+export function computeAmbientLightFromRgb(
+  r: number,
+  g: number,
+  b: number
+): { ambientIntensity: number; sunIntensity: number; tintHex: number } {
+  const clamp = (v: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, v));
+  const sr = clamp(r, 0, 255);
+  const sg = clamp(g, 0, 255);
+  const sb = clamp(b, 0, 255);
+  const luma = (0.299 * sr + 0.587 * sg + 0.114 * sb) / 255;
+
+  // Ortam karanlıksa halıyı hafif karart, güneşliyse doğal aydınlık ver
+  const ambientIntensity = Number(clamp(0.58 + luma * 0.45, 0.58, 1.05).toFixed(2));
+  const sunIntensity = Number(clamp(0.45 + luma * 0.62, 0.45, 1.12).toFixed(2));
+
+  // Oda renk sıcaklığını yumuşak şekilde beyazla harmanla (%38 ortam rengi, %62 nötr beyaz)
+  const blend = (c: number) => Math.round(clamp(c * 0.38 + 255 * 0.62, 165, 255));
+  const tintHex = (blend(sr) << 16) | (blend(sg) << 8) | blend(sb);
+
+  return { ambientIntensity, sunIntensity, tintHex };
 }
 
 /**
@@ -235,6 +320,66 @@ function createContactShadowTexture(): THREE.CanvasTexture {
 }
 
 /**
+ * Koltuk/mobilya ayaklarının altına giren arka kenar için yumuşak Ambient Occlusion şeridi.
+ * Halının arka kenarını zemine ve koltuk gölgesine doğal şekilde bağlar.
+ */
+function createBackEdgeAoTexture(): THREE.CanvasTexture {
+  const canvas = document.createElement("canvas");
+  canvas.width = 256;
+  canvas.height = 128;
+  const ctx = canvas.getContext("2d");
+
+  if (ctx) {
+    const grad = ctx.createLinearGradient(0, 0, 0, 128);
+    grad.addColorStop(0, "rgba(18, 12, 8, 0.62)");
+    grad.addColorStop(0.28, "rgba(18, 12, 8, 0.28)");
+    grad.addColorStop(0.62, "rgba(18, 12, 8, 0.08)");
+    grad.addColorStop(1, "rgba(18, 12, 8, 0)");
+    ctx.fillStyle = grad;
+    ctx.fillRect(0, 0, 256, 128);
+  }
+
+  const texture = new THREE.CanvasTexture(canvas);
+  texture.needsUpdate = true;
+  return texture;
+}
+
+/**
+ * Turuncu (#D9603B) iç dolgulu, beyaz dış halkalı çapa noktası (video 0:14 stili).
+ */
+function createAnchorDotTexture(): THREE.CanvasTexture {
+  const canvas = document.createElement("canvas");
+  canvas.width = 128;
+  canvas.height = 128;
+  const ctx = canvas.getContext("2d");
+
+  if (ctx) {
+    // Yumuşak gölge
+    ctx.beginPath();
+    ctx.arc(64, 66, 46, 0, Math.PI * 2);
+    ctx.fillStyle = "rgba(0, 0, 0, 0.28)";
+    ctx.fill();
+
+    // Beyaz dış halka
+    ctx.beginPath();
+    ctx.arc(64, 64, 42, 0, Math.PI * 2);
+    ctx.fillStyle = "#ffffff";
+    ctx.fill();
+
+    // Terracotta / turuncu merkez
+    ctx.beginPath();
+    ctx.arc(64, 64, 29, 0, Math.PI * 2);
+    ctx.fillStyle = "#D9603B";
+    ctx.fill();
+  }
+
+  const texture = new THREE.CanvasTexture(canvas);
+  texture.colorSpace = THREE.SRGBColorSpace;
+  texture.needsUpdate = true;
+  return texture;
+}
+
+/**
  * Three.js Sahnesi ve WebGL Renderer başlatıcı
  */
 export function initWebGLFloorScene(options: FloorSceneOptions): WebGLFloorSceneController {
@@ -357,36 +502,133 @@ export function initWebGLFloorScene(options: FloorSceneOptions): WebGLFloorScene
   shadowMesh.position.y = -0.0008;
   rugGroup.add(shadowMesh);
 
-  // 3D Zemin Gizmosu (Köşe Kılavuzları)
+  // Koltuk altı / mobilya ön-ayak temas gölgesi (arka kenar AO)
+  const backAoTexture = createBackEdgeAoTexture();
+  let backAoGeometry = new THREE.PlaneGeometry(
+    currentDimensions.widthM,
+    Math.min(0.45, currentDimensions.lengthM * 0.22)
+  );
+  backAoGeometry.rotateX(-Math.PI / 2);
+  const backAoMaterial = new THREE.MeshBasicMaterial({
+    map: backAoTexture,
+    transparent: true,
+    opacity: 0.42,
+    depthWrite: false,
+  });
+  const backAoMesh = new THREE.Mesh(backAoGeometry, backAoMaterial);
+  backAoMesh.position.set(
+    0,
+    0.003,
+    -currentDimensions.lengthM / 2 + Math.min(0.45, currentDimensions.lengthM * 0.22) / 2
+  );
+  rugGroup.add(backAoMesh);
+
+  // 3D Zemin Gizmosu (Köşe Kılavuzları — Terracotta / Video Stili)
   let gizmoGeometry = new THREE.BufferGeometry();
   gizmoGeometry.setAttribute(
     "position",
     new THREE.BufferAttribute(createGizmoCornerVertices(currentDimensions.widthM, currentDimensions.lengthM), 3)
   );
   const gizmoMaterial = new THREE.LineBasicMaterial({
-    color: 0x38bdf8,
+    color: 0xd9603b,
     transparent: true,
-    opacity: 0.85,
+    opacity: 0.9,
   });
   const gizmoMesh = new THREE.LineSegments(gizmoGeometry, gizmoMaterial);
-  gizmoMesh.visible = false; // Başlangıçta gizli, dokununca görünür
+  gizmoMesh.visible = false; // Başlangıçta gizli, ölçü değişince görünür
   rugGroup.add(gizmoMesh);
 
   scene.add(rugGroup);
 
-  // Ayarlama halkası: yere bakılınca yerde yatan bir daire olur, duvara bakınca kaybolur.
-  const guide = new THREE.Mesh(
-    new THREE.RingGeometry(0.55, 0.64, 64),
-    new THREE.MeshBasicMaterial({
-      color: 0xffffff,
-      side: THREE.DoubleSide,
-      transparent: true,
-      opacity: 0.92,
-      depthWrite: false,
-    })
+  // Videodaki 3D perspektif zemin ızgarası (kesikli beyaz çerçeve + iç çizgiler + 4 turuncu köşe noktası)
+  const guide = new THREE.Group();
+  guide.position.set(0, 0.004, -1.6);
+
+  let guideFillGeometry = new THREE.PlaneGeometry(
+    currentDimensions.widthM,
+    currentDimensions.lengthM
   );
-  guide.rotation.x = -Math.PI / 2;
-  guide.position.set(0, 0.01, -1.2);
+  guideFillGeometry.rotateX(-Math.PI / 2);
+  const guideFillMaterial = new THREE.MeshBasicMaterial({
+    color: 0xfff7ec,
+    side: THREE.DoubleSide,
+    transparent: true,
+    opacity: 0.14,
+    depthWrite: false,
+  });
+  const guideFillMesh = new THREE.Mesh(guideFillGeometry, guideFillMaterial);
+  guide.add(guideFillMesh);
+
+  const initialGrid = createFloorGridVertices(currentDimensions.widthM, currentDimensions.lengthM, 3, 0.004);
+  let guideOuterGeometry = new THREE.BufferGeometry();
+  guideOuterGeometry.setAttribute("position", new THREE.BufferAttribute(initialGrid.outer, 3));
+  const guideOuterMaterial = new THREE.LineDashedMaterial({
+    color: 0xffffff,
+    dashSize: 0.12,
+    gapSize: 0.08,
+    transparent: true,
+    opacity: 0.95,
+  });
+  const guideOuterLine = new THREE.Line(guideOuterGeometry, guideOuterMaterial);
+  guideOuterLine.computeLineDistances();
+  guide.add(guideOuterLine);
+
+  let guideInnerGeometry = new THREE.BufferGeometry();
+  guideInnerGeometry.setAttribute("position", new THREE.BufferAttribute(initialGrid.inner, 3));
+  const guideInnerMaterial = new THREE.LineBasicMaterial({
+    color: 0xffffff,
+    transparent: true,
+    opacity: 0.45,
+  });
+  const guideInnerLines = new THREE.LineSegments(guideInnerGeometry, guideInnerMaterial);
+  guide.add(guideInnerLines);
+
+  const anchorDotTexture = createAnchorDotTexture();
+  const anchorDotGeometry = new THREE.PlaneGeometry(0.14, 0.14);
+  anchorDotGeometry.rotateX(-Math.PI / 2);
+  const anchorDotMaterial = new THREE.MeshBasicMaterial({
+    map: anchorDotTexture,
+    transparent: true,
+    depthWrite: false,
+    side: THREE.DoubleSide,
+  });
+  const anchorDotMeshes: THREE.Mesh[] = getFloorGridCornerPositions(
+    currentDimensions.widthM,
+    currentDimensions.lengthM,
+    0.006
+  ).map((pos) => {
+    const dot = new THREE.Mesh(anchorDotGeometry, anchorDotMaterial);
+    dot.position.set(pos.x, pos.y, pos.z);
+    guide.add(dot);
+    return dot;
+  });
+
+  function syncGuideGeometry(widthM: number, lengthM: number) {
+    guideFillGeometry.dispose();
+    guideFillGeometry = new THREE.PlaneGeometry(widthM, lengthM);
+    guideFillGeometry.rotateX(-Math.PI / 2);
+    guideFillMesh.geometry = guideFillGeometry;
+
+    const nextGrid = createFloorGridVertices(widthM, lengthM, 3, 0.004);
+    guideOuterGeometry.dispose();
+    guideOuterGeometry = new THREE.BufferGeometry();
+    guideOuterGeometry.setAttribute("position", new THREE.BufferAttribute(nextGrid.outer, 3));
+    guideOuterLine.geometry = guideOuterGeometry;
+    guideOuterLine.computeLineDistances();
+
+    guideInnerGeometry.dispose();
+    guideInnerGeometry = new THREE.BufferGeometry();
+    guideInnerGeometry.setAttribute("position", new THREE.BufferAttribute(nextGrid.inner, 3));
+    guideInnerLines.geometry = guideInnerGeometry;
+
+    const corners = getFloorGridCornerPositions(widthM, lengthM, 0.006);
+    corners.forEach((pos, idx) => {
+      if (anchorDotMeshes[idx]) {
+        anchorDotMeshes[idx].position.set(pos.x, pos.y, pos.z);
+      }
+    });
+  }
+
   scene.add(guide);
 
   // Zemin Düzlemi (Raycaster)
@@ -446,12 +688,13 @@ export function initWebGLFloorScene(options: FloorSceneOptions): WebGLFloorScene
         intersection.x - camera.position.x,
         intersection.z - camera.position.z
       );
-      if (dist < 0.45 || dist > 3.2) {
+      if (dist < 0.45 || dist > 3.6) {
         guide.visible = false;
         return false;
       }
       guide.visible = true;
-      guide.position.set(intersection.x, 0.01, intersection.z);
+      guide.position.set(intersection.x, 0.004, intersection.z);
+      guide.rotation.y = rugGroup.rotation.y;
       return true;
     },
 
@@ -545,6 +788,13 @@ export function initWebGLFloorScene(options: FloorSceneOptions): WebGLFloorScene
       shadowGeometry.rotateX(-Math.PI / 2);
       shadowMesh.geometry = shadowGeometry;
 
+      const aoDepth = Math.min(0.45, currentDimensions.lengthM * 0.22);
+      backAoGeometry.dispose();
+      backAoGeometry = new THREE.PlaneGeometry(currentDimensions.widthM, aoDepth);
+      backAoGeometry.rotateX(-Math.PI / 2);
+      backAoMesh.geometry = backAoGeometry;
+      backAoMesh.position.set(0, 0.003, -currentDimensions.lengthM / 2 + aoDepth / 2);
+
       gizmoGeometry.dispose();
       gizmoGeometry = new THREE.BufferGeometry();
       gizmoGeometry.setAttribute(
@@ -552,6 +802,45 @@ export function initWebGLFloorScene(options: FloorSceneOptions): WebGLFloorScene
         new THREE.BufferAttribute(createGizmoCornerVertices(currentDimensions.widthM, currentDimensions.lengthM), 3)
       );
       gizmoMesh.geometry = gizmoGeometry;
+
+      syncGuideGeometry(currentDimensions.widthM, currentDimensions.lengthM);
+    },
+
+    updateRugTexture(nextImageUrl: string) {
+      if (!nextImageUrl) return;
+      const textureLoader = new THREE.TextureLoader();
+      textureLoader.setCrossOrigin("anonymous");
+      textureLoader.load(
+        nextImageUrl,
+        (nextTex) => {
+          nextTex.colorSpace = THREE.SRGBColorSpace;
+          nextTex.anisotropy = renderer.capabilities.getMaxAnisotropy();
+          nextTex.wrapS = THREE.ClampToEdgeWrapping;
+          nextTex.wrapT = THREE.ClampToEdgeWrapping;
+          nextTex.needsUpdate = true;
+          const oldMap = rugMaterial.map;
+          rugMaterial.map = nextTex;
+          rugMaterial.needsUpdate = true;
+          if (oldMap && oldMap !== nextTex) {
+            oldMap.dispose();
+          }
+        },
+        undefined,
+        () => {}
+      );
+    },
+
+    updateAmbientLighting(r: number, g: number, b: number) {
+      const { ambientIntensity, sunIntensity, tintHex } = computeAmbientLightFromRgb(r, g, b);
+      ambientLight.intensity = ambientIntensity;
+      ambientLight.color.setHex(tintHex);
+      sunLight.intensity = sunIntensity;
+    },
+
+    setFurnitureEdgeBlend(strength: number) {
+      const s = Math.max(0, Math.min(1, strength));
+      backAoMaterial.opacity = Number((s * 0.72).toFixed(2));
+      backAoMesh.visible = s > 0.02;
     },
 
     setGizmoVisible(visible: boolean) {
@@ -564,7 +853,9 @@ export function initWebGLFloorScene(options: FloorSceneOptions): WebGLFloorScene
     },
 
     setUserRotation(deg: number) {
-      rugGroup.rotation.y = THREE.MathUtils.degToRad(deg);
+      const rad = THREE.MathUtils.degToRad(deg);
+      rugGroup.rotation.y = rad;
+      guide.rotation.y = rad;
     },
 
     resize(width: number, height: number) {
@@ -579,8 +870,18 @@ export function initWebGLFloorScene(options: FloorSceneOptions): WebGLFloorScene
     },
 
     dispose() {
-      guide.geometry.dispose();
-      (guide.material as THREE.Material).dispose();
+      guideFillGeometry.dispose();
+      guideFillMaterial.dispose();
+      guideOuterGeometry.dispose();
+      guideOuterMaterial.dispose();
+      guideInnerGeometry.dispose();
+      guideInnerMaterial.dispose();
+      anchorDotGeometry.dispose();
+      anchorDotMaterial.dispose();
+      anchorDotTexture.dispose();
+      backAoGeometry.dispose();
+      backAoMaterial.dispose();
+      backAoTexture.dispose();
       rugGeometry.dispose();
       rugMaterial.dispose();
       shadowGeometry.dispose();

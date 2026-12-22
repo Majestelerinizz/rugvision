@@ -117,6 +117,32 @@ export default async function OdamdaGorPage({
   const buttonColor = rug.merchant.widgetSettings?.buttonColor || "#111827";
   const borderRadius = rug.merchant.widgetSettings?.borderRadius ?? 9999;
 
+  const siblingRows = await prisma.rug.findMany({
+    where: { merchantId: rug.merchant.id, status: "ACTIVE" },
+    select: {
+      id: true,
+      name: true,
+      sku: true,
+      price: true,
+      widthCm: true,
+      lengthCm: true,
+      coverImage: true,
+      modelPosterUrl: true,
+    },
+    orderBy: { createdAt: "asc" },
+    take: 8,
+  });
+
+  const siblingRugs = siblingRows.map((item) => ({
+    id: item.id,
+    name: item.name,
+    sku: item.sku,
+    price: item.price.toString(),
+    widthCm: item.widthCm,
+    lengthCm: item.lengthCm,
+    imageUrl: item.coverImage || item.modelPosterUrl || "",
+  }));
+
   const viewer = (
     <ArViewerClient
       glbUrl={glbUrl}
@@ -124,6 +150,8 @@ export default async function OdamdaGorPage({
       posterUrl={posterUrl}
       coverImage={rug.coverImage || undefined}
       name={rug.name}
+      price={rug.price.toString()}
+      siblingRugs={siblingRugs}
       merchantId={rug.merchant.id}
       merchantName={rug.merchant.name}
       rugId={rug.id}
