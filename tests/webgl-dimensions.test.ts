@@ -7,6 +7,7 @@ import {
   createGizmoCornerVertices,
   calculateRugMeshDimensions,
   getFloorGridCornerPositions,
+  getPortraitSafeFloorDistance,
 } from "../lib/webgl-floor-scene";
 import { sampleRoomAmbientLight } from "../lib/ai-detection";
 
@@ -91,4 +92,11 @@ test("sampleRoomAmbientLight: RGB dizisinden ortalama oda ışığını çıkar�
   assert.equal(amb.g, 200);
   assert.equal(amb.b, 180);
   assert.ok(amb.luma > 195 && amb.luma < 210);
+});
+
+test("getPortraitSafeFloorDistance: dikey telefonda 4 köşe kadraja sığacak mesafeyi döner", () => {
+  const smallDist = getPortraitSafeFloorDistance(1.2, 46, 0.46);
+  const largeDist = getPortraitSafeFloorDistance(2.0, 46, 0.46);
+  assert.ok(smallDist >= 2.2 && smallDist < largeDist);
+  assert.ok(largeDist <= 4.6);
 });

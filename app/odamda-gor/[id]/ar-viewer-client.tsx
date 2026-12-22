@@ -176,8 +176,33 @@ export default function ArViewerClient({
     })();
   }, [isMounted, autoLiveCamera, merchantId, rugId, profile.vendor]);
 
-  /** Kapak görseli mutlak URL — WebAR texture yüklemesi için (turuncu fallback önlenir) */
+  /**
+   * Bilinen pilot halı SKU'ları için büyüteç dairelerinden arındırılmış
+   * tertemiz AR dokusu (/rug-textures/<SKU>.png) kullanılır.
+   * Özel yüklenmiş yeni halılar kapak görseline otomatik düşer.
+   */
   const rugTextureUrl = useMemo(() => {
+    const cleanSkuList = new Set([
+      "RV-LUNA-001",
+      "RV-TERRA-002",
+      "RV-ARYA-003",
+      "RV-NOVA-004",
+      "RV-MIRA-005",
+      "RV-SAFIR-006",
+      "RV-ELARA-007",
+      "RV-VERONA-008",
+      "RV-LIVA-009",
+      "RV-NARIN-010",
+    ]);
+    if (sku && cleanSkuList.has(sku.toUpperCase())) {
+      const cleanPath = `/rug-textures/${sku.toUpperCase()}.png`;
+      if (typeof window === "undefined") return cleanPath;
+      try {
+        return new URL(cleanPath, window.location.origin).toString();
+      } catch {
+        return cleanPath;
+      }
+    }
     const raw = coverImage || posterUrl || "";
     if (!raw) return "";
     if (/^https?:\/\//i.test(raw)) return raw;
@@ -187,7 +212,7 @@ export default function ArViewerClient({
     } catch {
       return raw;
     }
-  }, [coverImage, posterUrl, isMounted]);
+  }, [sku, coverImage, posterUrl]);
 
   if (!isMounted) {
     return (

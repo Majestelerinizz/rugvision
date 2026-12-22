@@ -37,6 +37,42 @@ export type LiveRugSwatch = {
   imageUrl: string;
 };
 
+function resolveCleanTextureUrl(sku: string, fallbackUrl: string): string {
+  const cleanSkuList = new Set([
+    "RV-LUNA-001",
+    "RV-TERRA-002",
+    "RV-ARYA-003",
+    "RV-NOVA-004",
+    "RV-MIRA-005",
+    "RV-SAFIR-006",
+    "RV-ELARA-007",
+    "RV-VERONA-008",
+    "RV-LIVA-009",
+    "RV-NARIN-010",
+  ]);
+  const upper = (sku || "").toUpperCase();
+  if (upper && cleanSkuList.has(upper)) {
+    const rel = `/rug-textures/${upper}.png`;
+    if (typeof window !== "undefined") {
+      try {
+        return new URL(rel, window.location.origin).toString();
+      } catch {
+        return rel;
+      }
+    }
+    return rel;
+  }
+  if (fallbackUrl && /^https?:\/\//i.test(fallbackUrl)) return fallbackUrl;
+  if (fallbackUrl && typeof window !== "undefined") {
+    try {
+      return new URL(fallbackUrl, window.location.origin).toString();
+    } catch {
+      return fallbackUrl;
+    }
+  }
+  return fallbackUrl;
+}
+
 function formatTryPrice(raw?: string): string {
   if (!raw) return "";
   const num = Number(raw);
@@ -628,12 +664,7 @@ export default function LiveCameraRugOverlay({
   };
 
   const handleSelectSwatch = (swatch: LiveRugSwatch) => {
-    const resolvedUrl =
-      swatch.imageUrl && /^https?:\/\//i.test(swatch.imageUrl)
-        ? swatch.imageUrl
-        : swatch.imageUrl && typeof window !== "undefined"
-          ? new URL(swatch.imageUrl, window.location.origin).toString()
-          : swatch.imageUrl;
+    const resolvedUrl = resolveCleanTextureUrl(swatch.sku, swatch.imageUrl);
     setActiveRug({
       id: swatch.id,
       name: swatch.name,
@@ -877,9 +908,9 @@ export default function LiveCameraRugOverlay({
       )}
 
       {!floorAnchored && ready && !error && (
-        <div className="pointer-events-none absolute inset-x-5 top-[28%] z-40 text-center">
-          <div className="mx-auto max-w-xs rounded-2xl bg-[#1c1916]/82 px-5 py-3.5 text-white shadow-2xl backdrop-blur-md border border-white/10">
-            <p className="text-sm font-semibold">
+        <div className="pointer-events-none absolute inset-x-5 top-20 z-40 text-center">
+          <div className="mx-auto max-w-xs rounded-2xl bg-[#1c1916]/84 px-4 py-2.5 text-white shadow-2xl backdrop-blur-md border border-white/10">
+            <p className="text-xs font-semibold">
               <span className="text-[#D9603B]">
                 {coach === "algila"
                   ? "Izgara hazır"
@@ -1017,7 +1048,7 @@ export default function LiveCameraRugOverlay({
                   {swatch.imageUrl ? (
                     // eslint-disable-next-line @next/next/no-img-element
                     <img
-                      src={swatch.imageUrl}
+                      src={resolveCleanTextureUrl(swatch.sku, swatch.imageUrl)}
                       alt={swatch.name}
                       className="w-full h-full object-cover"
                     />
@@ -1089,7 +1120,7 @@ export default function LiveCameraRugOverlay({
       )}
 
       {/* Alt Hızlı Kontrol Düğmeleri */}
-      <div className="absolute inset-x-0 bottom-0 z-30 flex items-center justify-between gap-1.5 p-3 pb-6 bg-gradient-to-t from-[#1c1916]/95 via-[#1c1916]/55 to-transparent pointer-events-auto">
+      <div className="absolute inset-x-0 bottom-0 z-30 flex items-center justify-between gap-1.5 p-3 pb-[max(env(safe-area-inset-bottom),20px)] bg-gradient-to-t from-[#1c1916]/95 via-[#1c1916]/55 to-transparent pointer-events-auto">
         {/* Ölçü Seçici Düğmesi */}
         <button
           type="button"

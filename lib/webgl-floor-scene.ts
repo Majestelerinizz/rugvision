@@ -153,6 +153,26 @@ export function createFloorGridVertices(
 }
 
 /**
+ * Dikey telefon ekranında halının 4 köşesinin de (turuncu çapa noktaları dahil)
+ * kadraj içine sığacağı ideal zemin mesafesini (metre) hesaplar.
+ */
+export function getPortraitSafeFloorDistance(
+  rugSpanX: number,
+  vFovDeg = 46,
+  aspect = 0.46,
+  fillRatio = 0.78
+): number {
+  const safeSpan = rugSpanX > 0 ? rugSpanX : 1.6;
+  const safeAspect = Math.max(0.35, Math.min(2.2, aspect));
+  const halfVFovRad = THREE.MathUtils.degToRad(Math.max(30, Math.min(70, vFovDeg)) / 2);
+  const tanHalfHFov = Math.tan(halfVFovRad) * safeAspect;
+  if (tanHalfHFov <= 0.05) return 2.8;
+  // İstenen yatay doluluk oranı için gereken mesafe: (halfSpan / fillRatio) / tan(hFov/2)
+  const rawDist = (safeSpan * 0.5) / (fillRatio * tanHalfHFov);
+  return Number(Math.max(2.2, Math.min(4.6, rawDist)).toFixed(2));
+}
+
+/**
  * Canlı kameradan örneklenen oda RGB değerini Three.js ortam ve güneş ışığına dönüştürür.
  * Aşırı karanlık veya aşırı parlak ortamlarda halının doğal görünmesini korur.
  */
@@ -340,6 +360,65 @@ function createBackEdgeAoTexture(): THREE.CanvasTexture {
   }
 
   const texture = new THREE.CanvasTexture(canvas);
+  texture.needsUpdate = true;
+  return texture;
+}
+
+/**
+ * Mobil WebGL'de 1px inceliğe düşen LineDashedMaterial yerine,
+ * keskin beyaz kesikli çerçeve + iç 3x3 ızgara + sıcak dolguyu tek yüksek çözünürlüklü
+ * CanvasTexture üzerinde çizer. Desenli halı ve parke üstünde bile net görünür.
+ */
+function createFloorGridOverlayTexture(): THREE.CanvasTexture {
+  const size = 1024;
+  const pad = 42;
+  const inner = size - pad * 2;
+  const canvas = document.createElement("canvas");
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext("2d");
+
+  if (ctx) {
+    ctx.clearRect(0, 0, size, size);
+
+    // Hafif sıcak yarı saydam zemin dolgu (video 0:14 stili)
+    ctx.fillStyle = "rgba(255, 248, 238, 0.16)";
+    ctx.fillRect(pad, pad, inner, inner);
+
+    // İç 3x3 kılavuz çizgileri
+    ctx.strokeStyle = "rgba(255, 255, 255, 0.62)";
+    ctx.lineWidth = 4;
+    for (let i = 1; i < 3; i++) {
+      const p = pad + (inner * i) / 3;
+      ctx.beginPath();
+      ctx.moveTo(p, pad);
+      ctx.lineTo(p, pad + inner);
+      ctx.stroke();
+
+      ctx.beginPath();
+      ctx.moveTo(pad, p);
+      ctx.lineTo(pad + inner, p);
+      ctx.stroke();
+    }
+
+    // Dış kesikli beyaz çerçeve (koyu gölgeli — her zeminde okunaklı)
+    ctx.save();
+    ctx.strokeStyle = "rgba(0, 0, 0, 0.32)";
+    ctx.lineWidth = 14;
+    ctx.setLineDash([34, 24]);
+    ctx.strokeRect(pad, pad, inner, inner);
+    ctx.restore();
+
+    ctx.save();
+    ctx.strokeStyle = "rgba(255, 255, 255, 0.96)";
+    ctx.lineWidth = 9;
+    ctx.setLineDash([34, 24]);
+    ctx.strokeRect(pad, pad, inner, inner);
+    ctx.restore();
+  }
+
+  const texture = new THREE.CanvasTexture(canvas);
+  texture.colorSpace = THREE.SRGBColorSpace;
   texture.needsUpdate = true;
   return texture;
 }
@@ -549,11 +628,12 @@ export function initWebGLFloorScene(options: FloorSceneOptions): WebGLFloorScene
     currentDimensions.lengthM
   );
   guideFillGeometry.rotateX(-Math.PI / 2);
+  const guideOverlayTexture = createFloorGridOverlayTexture();
   const guideFillMaterial = new THREE.MeshBasicMaterial({
-    color: 0xfff7ec,
+    map: guideOverlayTexture,
     side: THREE.DoubleSide,
     transparent: true,
-    opacity: 0.14,
+    opacity: 0.98,
     depthWrite: false,
   });
   const guideFillMesh = new THREE.Mesh(guideFillGeometry, guideFillMaterial);
@@ -567,7 +647,7 @@ export function initWebGLFloorScene(options: FloorSceneOptions): WebGLFloorScene
     dashSize: 0.12,
     gapSize: 0.08,
     transparent: true,
-    opacity: 0.95,
+    opacity: 0.0,
   });
   const guideOuterLine = new THREE.Line(guideOuterGeometry, guideOuterMaterial);
   guideOuterLine.computeLineDistances();
@@ -578,13 +658,13 @@ export function initWebGLFloorScene(options: FloorSceneOptions): WebGLFloorScene
   const guideInnerMaterial = new THREE.LineBasicMaterial({
     color: 0xffffff,
     transparent: true,
-    opacity: 0.45,
+    opacity: 0.0,
   });
   const guideInnerLines = new THREE.LineSegments(guideInnerGeometry, guideInnerMaterial);
   guide.add(guideInnerLines);
 
   const anchorDotTexture = createAnchorDotTexture();
-  const anchorDotGeometry = new THREE.PlaneGeometry(0.14, 0.14);
+  const anchorDotGeometry = new THREE.PlaneGeometry(0.2, 0.2);
   anchorDotGeometry.rotateX(-Math.PI / 2);
   const anchorDotMaterial = new THREE.MeshBasicMaterial({
     map: anchorDotTexture,
@@ -595,7 +675,7 @@ export function initWebGLFloorScene(options: FloorSceneOptions): WebGLFloorScene
   const anchorDotMeshes: THREE.Mesh[] = getFloorGridCornerPositions(
     currentDimensions.widthM,
     currentDimensions.lengthM,
-    0.006
+    0.007
   ).map((pos) => {
     const dot = new THREE.Mesh(anchorDotGeometry, anchorDotMaterial);
     dot.position.set(pos.x, pos.y, pos.z);
@@ -677,7 +757,20 @@ export function initWebGLFloorScene(options: FloorSceneOptions): WebGLFloorScene
 
     updateFloorGuide() {
       camera.updateMatrixWorld(true);
-      raycaster.setFromCamera(new THREE.Vector2(0, -0.2), camera);
+      const forward = new THREE.Vector3();
+      camera.getWorldDirection(forward);
+      const flat = new THREE.Vector3(forward.x, 0, forward.z);
+      if (flat.lengthSq() < 1e-6) flat.set(0, 0, -1);
+      flat.normalize();
+
+      const safeDist = getPortraitSafeFloorDistance(
+        currentDimensions.widthM,
+        camera.fov,
+        camera.aspect,
+        0.78
+      );
+
+      raycaster.setFromCamera(new THREE.Vector2(0, -0.22), camera);
       const intersection = new THREE.Vector3();
       const hit = raycaster.ray.intersectPlane(floorPlane, intersection);
       if (!hit) {
@@ -688,12 +781,18 @@ export function initWebGLFloorScene(options: FloorSceneOptions): WebGLFloorScene
         intersection.x - camera.position.x,
         intersection.z - camera.position.z
       );
-      if (dist < 0.45 || dist > 3.6) {
+      if (dist < 0.45 || dist > 5.5) {
         guide.visible = false;
         return false;
       }
+      // Tüm 4 turuncu köşe noktasının ekrana sığması için güvenli mesafede tut.
+      const placeDist = Math.max(safeDist, Math.min(4.4, dist));
       guide.visible = true;
-      guide.position.set(intersection.x, 0.004, intersection.z);
+      guide.position.set(
+        camera.position.x + flat.x * placeDist,
+        0.004,
+        camera.position.z + flat.z * placeDist
+      );
       guide.rotation.y = rugGroup.rotation.y;
       return true;
     },
@@ -718,26 +817,28 @@ export function initWebGLFloorScene(options: FloorSceneOptions): WebGLFloorScene
     },
 
     autoPlaceOnFloor() {
-      // Elle sürükleme yok: telefon–halı mesafesi sabit (~1.9 m), zeminde dünya konumu.
-      const VIEW_DIST_M = 1.9;
+      // Telefon–halı mesafesini portre ekranda 4 köşe görünecek şekilde hesapla.
       camera.updateMatrixWorld(true);
+      const safeDist = getPortraitSafeFloorDistance(
+        currentDimensions.widthM,
+        camera.fov,
+        camera.aspect,
+        0.78
+      );
 
       const forward = new THREE.Vector3();
       camera.getWorldDirection(forward);
-      // Zemine yatay izdüşüm — halı kameranın önünde, telefona yapışık değil.
       const flat = new THREE.Vector3(forward.x, 0, forward.z);
       if (flat.lengthSq() < 1e-6) flat.set(0, 0, -1);
       flat.normalize();
 
-      // Önce bakışın zemin kesişimi; mesafe çok yakınsa sabit VIEW_DIST kullan.
-      raycaster.setFromCamera(new THREE.Vector2(0, -0.28), camera);
+      raycaster.setFromCamera(new THREE.Vector2(0, -0.22), camera);
       const hit = new THREE.Vector3();
       const intersected = raycaster.ray.intersectPlane(floorPlane, hit);
       if (intersected) {
         const dist = Math.hypot(hit.x - camera.position.x, hit.z - camera.position.z);
-        if (dist >= 1.2 && dist <= 3.2) {
-          // Biraz uzaklaştır: telefona yapışmasın, odada doğal mesafe.
-          const push = Math.max(VIEW_DIST_M, Math.min(2.4, dist));
+        if (dist >= 1.2 && dist <= 5.2) {
+          const push = Math.max(safeDist, Math.min(4.4, dist));
           const dirX = hit.x - camera.position.x;
           const dirZ = hit.z - camera.position.z;
           const len = Math.hypot(dirX, dirZ) || 1;
@@ -751,9 +852,9 @@ export function initWebGLFloorScene(options: FloorSceneOptions): WebGLFloorScene
       }
 
       rugGroup.position.set(
-        camera.position.x + flat.x * VIEW_DIST_M,
+        camera.position.x + flat.x * safeDist,
         RUG_FLOOR_Y,
-        camera.position.z + flat.z * VIEW_DIST_M
+        camera.position.z + flat.z * safeDist
       );
       return commitFloorPlacement();
     },
@@ -872,6 +973,7 @@ export function initWebGLFloorScene(options: FloorSceneOptions): WebGLFloorScene
     dispose() {
       guideFillGeometry.dispose();
       guideFillMaterial.dispose();
+      guideOverlayTexture.dispose();
       guideOuterGeometry.dispose();
       guideOuterMaterial.dispose();
       guideInnerGeometry.dispose();
