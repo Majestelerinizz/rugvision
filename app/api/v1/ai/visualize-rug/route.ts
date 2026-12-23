@@ -94,13 +94,12 @@ export function buildFloorAnalysisPrompt(widthCm: number, lengthCm: number): str
   return [
     "Analyze this room photograph to place a rectangular area rug flat on the visible floor.",
     `Target rug size: ${widthCm} cm x ${lengthCm} cm.`,
-    "Rules for the 4 normalized (0.0 to 1.0) floor corners where the rug should sit:",
-    "- tl (top-left) and tr (top-right): aligned right along the front floor base of the main sofa/bed/furniture (or the back edge of any existing floor rug). Never overlap upward onto the sofa seat or walls.",
-    "- bl (bottom-left) and br (bottom-right): wider than tl/tr following the room's true floor perspective toward the bottom of the frame.",
-    "- If an existing rug is visible on the floor, match its exact floor plane perspective and cover it cleanly.",
-    "- Keep all coordinates inside [0.02, 0.98].",
-    "Return ONLY raw JSON (no markdown, no explanation) with this exact schema:",
-    '{"tl":{"x":0.18,"y":0.46},"tr":{"x":0.82,"y":0.46},"br":{"x":0.95,"y":0.92},"bl":{"x":0.05,"y":0.92},"brightness":0.95,"warmth":"warm"|"neutral"|"cool","lightDirection":"left"|"right"|"top"|"even","backEdgeShadow":0.6}',
+    "Return the 4 floor corners as INTEGER coordinates on a 0 to 1000 grid (x: 0=left..1000=right, y: 0=top..1000=bottom):",
+    "- tl (top-left) and tr (top-right): aligned right along the front floor base of the main sofa/bed/furniture (or the back edge of the existing floor rug). Never overlap upward onto the sofa seat or walls.",
+    "- bl (bottom-left) and br (bottom-right): wider than tl/tr following the room's true floor perspective toward the lower floor (y around 750..960).",
+    "- If an existing rug is visible on the floor, cover its floor area cleanly.",
+    "Return ONLY raw JSON (no markdown, no extra text):",
+    '{"tl":{"x":180,"y":430},"tr":{"x":820,"y":430},"br":{"x":950,"y":920},"bl":{"x":50,"y":920},"brightness":0.95,"warmth":"warm"|"neutral"|"cool","lightDirection":"left"|"right"|"top"|"even","backEdgeShadow":0.6}',
   ].join("\n");
 }
 

@@ -62,22 +62,32 @@ export function validateAndNormalizeFloorQuad(
     }
   }
 
-  const tl = { x: clamp(raw.tl.x, 0.01, 0.95), y: clamp(raw.tl.y, 0.15, 0.9) };
-  const tr = { x: clamp(raw.tr.x, 0.05, 0.99), y: clamp(raw.tr.y, 0.15, 0.9) };
-  const br = { x: clamp(raw.br.x, 0.05, 0.99), y: clamp(raw.br.y, 0.25, 0.99) };
-  const bl = { x: clamp(raw.bl.x, 0.01, 0.95), y: clamp(raw.bl.y, 0.25, 0.99) };
+  // Gemini Vision bazen 0..1000 veya 0..100 ölçeğinde koordinat döner; otomatik 0..1'e çevir
+  const maxVal = Math.max(...pts.flatMap((p) => [Math.abs(p.x), Math.abs(p.y)]));
+  const divisor = maxVal > 100 ? 1000 : maxVal > 1.5 ? 100 : 1;
 
-  // Sol-sağ ve üst-alt sırası bozuksa veya çok dar/küçükse güvenli varsayılana dön
+  const norm = (p: NormPoint) => ({ x: p.x / divisor, y: p.y / divisor });
+  const ntl = norm(raw.tl);
+  const ntr = norm(raw.tr);
+  const nbr = norm(raw.br);
+  const nbl = norm(raw.bl);
+
+  const tl = { x: clamp(ntl.x, 0.02, 0.94), y: clamp(ntl.y, 0.2, 0.78) };
+  const tr = { x: clamp(ntr.x, 0.06, 0.98), y: clamp(ntr.y, 0.2, 0.78) };
+  const br = { x: clamp(nbr.x, 0.06, 0.99), y: clamp(nbr.y, 0.35, 0.98) };
+  const bl = { x: clamp(nbl.x, 0.01, 0.94), y: clamp(nbl.y, 0.35, 0.98) };
+
+  // Sol-sağ ve üst-alt sırası bozuksa veya çok dar/ince şerit ise güvenli varsayılana dön
   const topWidth = tr.x - tl.x;
   const bottomWidth = br.x - bl.x;
   const leftHeight = bl.y - tl.y;
   const rightHeight = br.y - tr.y;
 
   if (
-    topWidth < 0.12 ||
-    bottomWidth < 0.15 ||
-    leftHeight < 0.08 ||
-    rightHeight < 0.08
+    topWidth < 0.16 ||
+    bottomWidth < 0.2 ||
+    leftHeight < 0.14 ||
+    rightHeight < 0.14
   ) {
     return { ...DEFAULT_FLOOR_QUAD };
   }

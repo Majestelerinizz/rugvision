@@ -19,6 +19,19 @@ test("validateAndNormalizeFloorQuad: geçerli quad'ı korur ve normalize eder", 
   assert.equal(q.br.y, 0.9);
 });
 
+test("validateAndNormalizeFloorQuad: 0..1000 Gemini Vision ölçeğini 0..1'e çevirir", () => {
+  const q = validateAndNormalizeFloorQuad({
+    tl: { x: 180, y: 420 },
+    tr: { x: 820, y: 420 },
+    br: { x: 950, y: 910 },
+    bl: { x: 50, y: 910 },
+  });
+  assert.equal(q.tl.x, 0.18);
+  assert.equal(q.tl.y, 0.42);
+  assert.equal(q.br.x, 0.95);
+  assert.equal(q.br.y, 0.91);
+});
+
 test("validateAndNormalizeFloorQuad: bozuk veya çok küçük quad'da varsayılana döner", () => {
   const broken = validateAndNormalizeFloorQuad({
     tl: { x: 0.8, y: 0.5 },
