@@ -42,6 +42,8 @@ type Props = {
   mobile?: boolean;
   /** Widget / deep-link: sayfa açılınca floor-locked WebAR kamerasını başlat */
   autoLiveCamera?: boolean;
+  /** İlk açılacak sekme ("photo" = AI Öncesi/Sonrası, "ar" = 3D/Canlı Kamera AR) */
+  initialTab?: Tab;
 };
 
 type Tab = "ar" | "photo";
@@ -125,13 +127,14 @@ export default function ArViewerClient({
   embed = false,
   mobile = false,
   autoLiveCamera = false,
+  initialTab = "ar",
 }: Props) {
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [isMounted, setIsMounted] = useState(false);
   const [arSupported, setArSupported] = useState(true);
   const [liveCameraOpen, setLiveCameraOpen] = useState(false);
   const [floorScanning, setFloorScanning] = useState(false);
-  const [activeTab, setActiveTab] = useState<Tab>("ar");
+  const [activeTab, setActiveTab] = useState<Tab>(initialTab);
   const [selectedSize, setSelectedSize] = useState<RugSize>({
     label: `${widthCm}×${lengthCm}`,
     widthCm,
@@ -380,9 +383,12 @@ export default function ArViewerClient({
         {activeTab === "photo" && (
           <div className="flex-1 overflow-y-auto px-3 pb-4">
             <AiRoomVisualizer
+              rugId={rugId}
+              rugSku={sku}
               rugImageUrl={rugTextureUrl}
               rugName={name}
               rugPrice={price}
+              siblingRugs={siblingRugs}
               widthCm={selectedSize.widthCm}
               lengthCm={selectedSize.lengthCm}
               buttonColor={buttonColor}
@@ -495,9 +501,12 @@ export default function ArViewerClient({
         {/* Fotoğrafta Gör / AI Öncesi-Sonrası sekmesi */}
         {activeTab === "photo" && (
           <AiRoomVisualizer
+            rugId={rugId}
+            rugSku={sku}
             rugImageUrl={rugTextureUrl}
             rugName={name}
             rugPrice={price}
+            siblingRugs={siblingRugs}
             widthCm={selectedSize.widthCm}
             lengthCm={selectedSize.lengthCm}
             buttonColor={buttonColor}

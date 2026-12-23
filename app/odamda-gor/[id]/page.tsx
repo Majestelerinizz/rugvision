@@ -70,13 +70,14 @@ export default async function OdamdaGorPage({
   searchParams,
 }: {
   params: Promise<{ id: string }>;
-  searchParams: Promise<{ embed?: string; mobile?: string; live?: string }>;
+  searchParams: Promise<{ embed?: string; mobile?: string; live?: string; tab?: string }>;
 }) {
   const { id } = await params;
-  const { embed, mobile, live } = await searchParams;
+  const { embed, mobile, live, tab } = await searchParams;
   const isMobile = mobile === "1" || mobile === "true";
   const isEmbed = embed === "1" || embed === "true" || isMobile;
   const autoLiveCamera = live === "1" || live === "true";
+  const initialTab = tab === "photo" || tab === "ai" ? "photo" : "ar";
 
   const rug = await getRugForViewer(id);
 
@@ -167,6 +168,7 @@ export default async function OdamdaGorPage({
       embed={isEmbed}
       mobile={isMobile}
       autoLiveCamera={autoLiveCamera}
+      initialTab={initialTab}
     />
   );
 
